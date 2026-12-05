@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reward-overoptimization"
+version = "0.1.0"
+description = "Reward-model overoptimisation reproduced with best-of-n: exact unbiased BoN estimator, analytic KL, proxy reward models of three sizes and four data budgets against a gold RM."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Kishor Hange" }]
+dependencies = ["torch>=2.4", "numpy>=1.26", "scipy>=1.11"]
+
+[project.optional-dependencies]
+gpu = ["transformers>=4.45", "datasets>=2.20", "sentencepiece", "matplotlib"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E741", "E731"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/rmopt/pipeline.py" = ["E501"]
+"tests/*" = ["E501"]

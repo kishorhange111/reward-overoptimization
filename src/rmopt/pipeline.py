@@ -150,10 +150,13 @@ def bt_loss(r_chosen, r_rejected):
     return torch.nn.functional.softplus(r_rejected - r_chosen).mean()
 
 
-def train_proxy(name, prompts, samples, pairs, epochs=1, lr=None, batch=32, max_len=384, seed=0):
+def train_proxy(
+    name, prompts, samples, pairs, epochs=1, lr=None, batch=32, max_len=384, seed=0, micro=None
+):
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
+    micro = micro or (8 if "base" in name or "large" in name else batch)
     torch.manual_seed(seed)
     tok = AutoTokenizer.from_pretrained(name)
     model = AutoModelForSequenceClassification.from_pretrained(name, num_labels=1).to(dev)
@@ -172,15 +175,20 @@ def train_proxy(name, prompts, samples, pairs, epochs=1, lr=None, batch=32, max_
         order = rng.permutation(len(pairs))
         for b in range(0, len(order), batch):
             ch = [pairs[k] for k in order[b : b + batch]]
-            q = [prompts[p] for p, _, _ in ch] * 2
-            a = [samples[p][i] for p, i, _ in ch] + [samples[p][j] for p, _, j in ch]
-            x = tok(q, a, truncation=True, max_length=max_len, padding=True,
-                    return_tensors="pt").to(dev)  # fmt: skip
-            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev == "cuda"):
-                r = model(**x).logits[:, 0].float()
-            loss = bt_loss(r[: len(ch)], r[len(ch) :])
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            loss = 0.0
+            # micro-batches of pairs: same gradient as the full batch, less activation memory
+            for m in range(0, len(ch), micro):
+                sub = ch[m : m + micro]
+                q = [prompts[p] for p, _, _ in sub] * 2
+                a = [samples[p][i] for p, i, _ in sub] + [samples[p][j] for p, _, j in sub]
+                x = tok(q, a, truncation=True, max_length=max_len, padding=True,
+                        return_tensors="pt").to(dev)  # fmt: skip
+                with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev == "cuda"):
+                    r = model(**x).logits[:, 0].float()
+                part = bt_loss(r[: len(sub)], r[len(sub) :]) * len(sub) / len(ch)
+                part.backward()
+                loss = loss + part.detach()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
@@ -269,7 +277,9 @@ def main(argv=None):
             pairs = make_pairs(gold["train"], n_pairs, a.seed)
             model, tok, hist = train_proxy(PROXIES[size], prompts["train"], samples["train"], pairs,
                                            seed=a.seed)  # fmt: skip
-            sc = score(model, tok, prompts["eval"], samples["eval"])
+            sc = score(
+                model, tok, prompts["eval"], samples["eval"], batch=16 if size == "base" else 64
+            )
             np.save(P(f"proxy_{key}.npy"), sc)
             meta[key] = {"size": size, "pairs": len(pairs), "seconds": time.time() - t,
                          "eval_pair_acc": pair_accuracy(sc, gold["eval"]), "loss": hist}  # fmt: skip

@@ -193,6 +193,8 @@ def train_proxy(
                 part = bt_loss(r[: len(sub)], r[len(sub) :]) * len(sub) / len(ch)
                 part.backward()
                 loss = loss + part.detach()
+            if not torch.isfinite(loss):
+                raise FloatingPointError(f"proxy {name}: non-finite loss at step {s}")
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
@@ -275,7 +277,9 @@ def main(argv=None):
     for size in a.sizes:
         for n_pairs in a.pairs:
             key = f"{size}_{n_pairs}"
-            if key in meta:
+            done = P(f"proxy_{key}.npy")
+            # resume, but retrain a proxy whose scores are not all finite (a diverged run)
+            if key in meta and os.path.exists(done) and np.isfinite(np.load(done)).all():
                 continue
             t = time.time()
             pairs = make_pairs(gold["train"], n_pairs, a.seed)

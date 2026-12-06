@@ -159,7 +159,11 @@ def train_proxy(
     micro = micro or (8 if "base" in name or "large" in name else batch)
     torch.manual_seed(seed)
     tok = AutoTokenizer.from_pretrained(name)
-    model = AutoModelForSequenceClassification.from_pretrained(name, num_labels=1).to(dev)
+    model = AutoModelForSequenceClassification.from_pretrained(
+        name,
+        num_labels=1,
+        torch_dtype=torch.float32,  # transformers 5 keeps the fp16 checkpoint dtype
+    ).to(dev)
     lr = lr or {"microsoft/deberta-v3-xsmall": 5e-5, "microsoft/deberta-v3-small": 3e-5}.get(
         name, 2e-5
     )
